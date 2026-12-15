@@ -1,0 +1,14 @@
+name: keep-relay-awake
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping relay health
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 https://isma3ni-relay.onrender.com/health)
+          echo "health=$code"
+          test "$code" = "200"
