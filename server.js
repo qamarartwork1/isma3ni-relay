@@ -8,13 +8,41 @@ const MAX_ROOM = 8;            // أقصى عدد في الروم
 const MAX_ROOMS = 400;         // أقصى عدد رومات في نفس الوقت
 const MSG_PER_SEC = 140;       // إطارات + تحكم في الثانية للسوكت الواحد
 const IDLE_MS = 75000;         // سوكت ساكت يتقفل
+const JOIN_MAX = 15;            // محاولات دخول في الدقيقة للجهاز الواحد
+const JOIN_WINDOW = 60000;
+const joins = new Map();       // ip -> { n, t }
+const blocked = new Map();     // ip -> وقت فك الحظر
 const rooms = new Map(); // code -> Set(ws)
+
+function ipOf(req) {
+  const xf = (req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return xf || (req.socket && req.socket.remoteAddress) || 'x';
+}
+function joinAllowed(ip) {
+  const now = Date.now();
+  const until = blocked.get(ip) || 0;
+  if (until > now) return false;
+  let rec = joins.get(ip);
+  if (!rec || now - rec.t > JOIN_WINDOW) { rec = { n: 0, t: now }; joins.set(ip, rec); }
+  rec.n++;
+  if (rec.n > JOIN_MAX) {
+    blocked.set(ip, now + 3 * 60000);
+    console.warn('JOIN-BLOCK', ip, rec.n, new Date(now).toISOString());
+    return false;
+  }
+  return true;
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, r] of joins) if (now - r.t > JOIN_WINDOW * 3) joins.delete(ip);
+  for (const [ip, t] of blocked) if (t < now) blocked.delete(ip);
+}, 60000).unref();
 let frames = 0, bytes = 0;
 
 const srv = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   if (u.pathname === '/presence') {
-    const room = (u.searchParams.get('room') || '').toUpperCase().slice(0, 6);
+    const room = (u.searchParams.get('room') || '').toUpperCase().slice(0, 8);
     const set = rooms.get(room) || new Set();
     const count = [...set].filter(w => w.readyState === 1).length;
     res.writeHead(200, {'content-type':'application/json','access-control-allow-origin':'*','cache-control':'no-store'});
@@ -35,8 +63,10 @@ process.on('unhandledRejection', (e) => console.error('UR', e && e.message));
 const wss = new WebSocketServer({ server: srv, maxPayload: 1 << 16 });
 wss.on('connection', (ws, req) => {
   const u = new URL(req.url, 'http://x');
-  const room = (u.searchParams.get('room') || '').toUpperCase().slice(0, 6);
+  const room = (u.searchParams.get('room') || '').toUpperCase().slice(0, 8);
   if (!room) return ws.close();
+  const ip = ipOf(req);
+  if (!joinAllowed(ip)) { try { ws.send(JSON.stringify({ t: 'blocked' })); } catch (e) {} return ws.close(); }
   if (rooms.size >= MAX_ROOMS && !rooms.has(room)) return ws.close();
   if ((rooms.get(room) || { size: 0 }).size >= MAX_ROOM) return ws.close();
   ws.room = room; ws.alive = true; ws.last = Date.now(); ws.budget = MSG_PER_SEC; ws.over = 0;
