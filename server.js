@@ -36,7 +36,7 @@ wss.on('connection', (ws, req) => {
     if (!isBinary) { // control
       let m; try { m = JSON.parse(data.toString()); } catch (e) { return; }
       if (m.t === 'ping') return ws.send(JSON.stringify({ t: 'pong', at: m.at }));
-      if (m.t === 'talk') return peers().forEach(p => p.send(JSON.stringify(m)));
+      peers().forEach(p => { try { p.send(JSON.stringify(m)); } catch (e) {} });   // talk / heard / أي تحكم
       return;
     }
     frames++; bytes += data.length;
