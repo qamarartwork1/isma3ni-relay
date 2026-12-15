@@ -1,0 +1,10 @@
+{
+  "name": "isma3ni-relay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Audio relay for Isma3ni: WebSocket rooms, forwards push-to-talk frames, stores nothing.",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=20" },
+  "dependencies": { "ws": "^8.18.0" }
+}
