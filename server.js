@@ -18,10 +18,17 @@ function ipOf(req) {
   const xf = (req.headers['x-forwarded-for'] || '').split(',')[0].trim();
   return xf || (req.socket && req.socket.remoteAddress) || 'x';
 }
-function joinAllowed(ip) {
+const seen = new Map();        // "ip|room" -> آخر مرة دخل الروم دي (الرجوع مش محاولة جديدة)
+const RETURN_MS = 10 * 60000;  // الرجوع لنفس الروم خلال ١٠ دقايق = نفس الجهاز بيكمل، مش محاولة
+function joinAllowed(ip, room) {
   const now = Date.now();
+  const key = ip + '|' + room;
+  const prev = seen.get(key) || 0;
+  seen.set(key, now);
+  const returning = prev > 0 && now - prev < RETURN_MS;
+  if (returning) return true;                    // نفس الجهاز راجع لنفس الروم: مسموح دايماً، ومش بيتحسب
   const until = blocked.get(ip) || 0;
-  if (until > now) return false;
+  if (until > now) return false;                 // محظور ومحاولة روم جديدة
   let rec = joins.get(ip);
   if (!rec || now - rec.t > JOIN_WINDOW) { rec = { n: 0, t: now }; joins.set(ip, rec); }
   rec.n++;
@@ -36,6 +43,7 @@ setInterval(() => {
   const now = Date.now();
   for (const [ip, r] of joins) if (now - r.t > JOIN_WINDOW * 3) joins.delete(ip);
   for (const [ip, t] of blocked) if (t < now) blocked.delete(ip);
+  for (const [k, t] of seen) if (now - t > RETURN_MS * 2) seen.delete(k);
 }, 60000).unref();
 let frames = 0, bytes = 0;
 const STATS_KEY = process.env.STATS_KEY || 'isma3ni-owner-7f3q';
@@ -129,7 +137,7 @@ wss.on('connection', (ws, req) => {
   const room = (u.searchParams.get('room') || '').toUpperCase().slice(0, 8);
   if (!room) return ws.close();
   const ip = ipOf(req);
-  if (!joinAllowed(ip)) { AGG.blocked++; try { ws.send(JSON.stringify({ t: 'blocked' })); } catch (e) {} return ws.close(); }
+  if (!joinAllowed(ip, room)) { AGG.blocked++; try { ws.send(JSON.stringify({ t: 'blocked' })); } catch (e) {} return ws.close(); }
   if (rooms.size >= MAX_ROOMS && !rooms.has(room)) return ws.close();
   if ((rooms.get(room) || { size: 0 }).size >= MAX_ROOM) return ws.close();
   ws.room = room; ws.alive = true; ws.last = Date.now(); ws.budget = MSG_PER_SEC; ws.over = 0;
