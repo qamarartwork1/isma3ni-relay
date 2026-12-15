@@ -9,6 +9,13 @@ let frames = 0, bytes = 0;
 
 const srv = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
+  if (u.pathname === '/presence') {
+    const room = (u.searchParams.get('room') || '').toUpperCase().slice(0, 6);
+    const set = rooms.get(room) || new Set();
+    const names = [...set].filter(w => w.readyState === 1).map(w => w.name || 'حد');
+    res.writeHead(200, {'content-type':'application/json','access-control-allow-origin':'*','cache-control':'no-store'});
+    return res.end(JSON.stringify({ room, count: names.length, names }));
+  }
   if (u.pathname === '/health') { res.writeHead(200, {'content-type':'application/json'}); return res.end(JSON.stringify({ok:true, rooms:rooms.size, frames, bytes})); }
   const f = path.join(__dirname, u.pathname === '/' ? 'relay.html' : u.pathname.replace(/^\/+/, ''));
   fs.readFile(f, (e, b) => {
@@ -36,6 +43,7 @@ wss.on('connection', (ws, req) => {
     if (!isBinary) { // control
       let m; try { m = JSON.parse(data.toString()); } catch (e) { return; }
       if (m.t === 'ping') return ws.send(JSON.stringify({ t: 'pong', at: m.at }));
+      if (m.t === 'hi') { ws.name = String(m.name || '').slice(0, 14); return; }
       peers().forEach(p => { try { p.send(JSON.stringify(m)); } catch (e) {} });   // talk / heard / أي تحكم
       return;
     }
